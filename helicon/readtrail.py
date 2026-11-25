@@ -102,7 +102,7 @@ _HOOK_PAGE = re.compile(r"## Helicon: the (?:page|ruling) for this prompt\n[^\n]
 _READ_FIRST = re.compile(r"READ FIRST \([^)]*\):\s*(.+?)\s*$", re.M)
 _CONTENTS_OF = re.compile(r"Contents of (/[^\n]+?):\s*$", re.M)
 _READ_VERBS = {"cat", "head", "tail", "sed", "nl", "less", "more", "bat"}
-_SED_SCRIPT = re.compile(r"^(?:[\d,$]+[pd]|s/.*|/.*/[pd]?|\d+q)$")
+_SED_SCRIPT = re.compile(r"^(?:[\d,$]+[pd]|s[^\w\s].*|/.*/[pd]?|\d+q)$", re.S)
 _PATHISH = re.compile(r"/|\.[A-Za-z0-9]{1,6}$")
 
 
@@ -157,7 +157,14 @@ def shell_reads(cmd: str, cwd: str) -> list[str]:
             continue
         verb, args = os.path.basename(toks[0]), toks[1:]
         script_done = verb != "sed"
+        skip_next = False
         for a in args:
+            if skip_next:
+                skip_next = False
+                continue
+            if verb == "sed" and a in ("-e", "--expression"):
+                skip_next = script_done = True
+                continue
             if re.match(r"^(?:\d|&)?[<>]", a):
                 break  # a redirect: what follows is a write or a feed
             if a.startswith("/dev/"):
