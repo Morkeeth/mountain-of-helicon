@@ -4370,6 +4370,29 @@ def cmd_skills_review(args):
     print(render_review(review(days=args.days)))
 
 
+def cmd_trail(args):
+    import json as _json
+    import sys as _sys
+    from helicon import readtrail
+    if args.action == "scan":
+        r = readtrail.scan(days=args.days, store=args.store,
+                           log=lambda m: print(m, file=_sys.stderr, flush=True))
+        print(f"read trail: {r['parsed']} sessions parsed, {r['unchanged']} unchanged, {r['failed']} failed")
+        return
+    rep = readtrail.week_report(store=args.store)
+    if args.json:
+        print(_json.dumps(rep, indent=2))
+        return
+    m2 = rep["m2_helicon_30d"]
+    print(f"Sessions, last 7 days: {rep['sessions_7d']['all']}")
+    print("Most-read pages, last 7 days (distinct sessions that opened them):")
+    for t in rep["top_read_7d"]:
+        print(f"  {t['sessions']:>5}  {t['page']}")
+    print(f"Pages unread for 30 days: {rep['unread_30d']} of {rep['population_older_than_30d']}")
+    share = "n/a" if m2["share"] is None else f"{m2['share']:.0%}"
+    print(f"M2, Helicon-handed pages used (30 days): {m2['used']} of {m2['handed']} ({share})")
+
+
 def cmd_witness(args):
     """Claim-witness ledger: what the agent SAID vs what the trace SHOWS.
     Reads local ~/.claude transcripts directly; deterministic; keyless."""
@@ -5046,6 +5069,12 @@ def main():
     sr_p = sub.add_parser("skills-review", help="Which installed skills actually fire (local transcripts, honest window)")
     sr_p.add_argument("--days", type=int, default=30, help="Window in days (default 30)")
 
+    trail_p = sub.add_parser("trail", help="Read trail: what sessions loaded, were handed and opened (local transcripts)")
+    trail_p.add_argument("action", choices=["scan", "week"], help="scan: parse new transcripts; week: weekly numbers")
+    trail_p.add_argument("--days", type=int, default=30, help="Scan window in days (default 30)")
+    trail_p.add_argument("--store", default="~/.helicon/readtrail.db", help="Read-trail store (separate from the memory store)")
+    trail_p.add_argument("--json", action="store_true", help="Print the weekly numbers as JSON")
+
     witness_p = sub.add_parser("witness", help="Claim-witness ledger: agent claims in prose vs the tool evidence in the trace (keyless, local)")
     witness_p.add_argument("transcript", nargs="?", default=None,
                            help="Path to a session .jsonl (default: newest under ~/.claude/projects)")
@@ -5189,6 +5218,7 @@ def main():
         "witness": cmd_witness,
         "followed": cmd_followed,
         "skills-review": cmd_skills_review,
+        "trail": cmd_trail,
         "review": cmd_review,
         "review-queue": cmd_review_queue,
         "optimize": cmd_optimize,
@@ -5224,7 +5254,7 @@ def main():
     SELF_CONFIGURING = (
         "init", "doctor", "truth", "mcp", "ci", "board", "bench", "demo",
         "doorway", "sweep", "magnet", "setup", "witness", "followed", "skills-review",
-        "review", "fix", "outcomes", "judge-preview", "judge-compare",
+        "trail", "review", "fix", "outcomes", "judge-preview", "judge-compare",
         "teach", "start",
     )
     has_explicit_bench_db = (
