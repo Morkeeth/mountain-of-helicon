@@ -20,6 +20,7 @@ path, after it was handed. Opened before handed does not count.
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import re
@@ -99,6 +100,8 @@ def hidden(page: str) -> str | None:
 _HELICON_CALL = re.compile(r"(?:^|[\s;&|(])helicon\s+[a-z]")
 _SAFE_ID = re.compile(r"✓ \[([^\]\s]+)\]")
 _HOOK_PAGE = re.compile(r"## Helicon: the (?:page|ruling) for this prompt\n[^\n]*?,\s*(\S+)\s*$", re.M)
+_HOOK_RULING = re.compile(
+    r"## Helicon: the current ruling for this prompt\n\S+: (.+?)\nsource:", re.S)
 _READ_FIRST = re.compile(r"READ FIRST \([^)]*\):\s*(.+?)\s*$", re.M)
 _CONTENTS_OF = re.compile(r"Contents of (/[^\n]+?):\s*$", re.M)
 _READ_VERBS = {"cat", "head", "tail", "sed", "nl", "less", "more", "bat"}
@@ -109,7 +112,7 @@ _PATHISH = re.compile(r"/|\.[A-Za-z0-9]{1,6}$")
 def _new(sid, source, path):
     return {"id": sid, "source": source, "file": path, "start": None, "end": None,
             "loaded": set(), "opened": {}, "handed": [], "nonpage_handed": 0,
-            "_opens": {}, "_hands": {}, "_texts": []}
+            "_opens": {}, "_hands": {}, "_texts": [], "_rulings": {}}
 
 
 def _ts(s, ts):
@@ -199,6 +202,23 @@ def _helicon_output(s, text, ts, roots, cube_path):
             s["nonpage_handed"] += 1
     for p in _HOOK_PAGE.findall(text):
         _hand(s, page_key(p, roots), ts, "helicon")
+    # A handed ruling is one dated decision, not a page. It is filed under its
+    # own origin so that M2 can be read for rulings and for pages apart.
+    for body in _HOOK_RULING.findall(text):
+        key = "ruling/" + hashlib.sha1(body.encode("utf-8")).hexdigest()[:12]
+        s["_rulings"][key] = body
+        _hand(s, key, ts, "ruling")
+
+
+def _quotes(body: str, text: str, span: int = 5) -> bool:
+    """True when `text` repeats any run of `span` words of `body`. A ruling is
+    used when the agent says it back: five words in a row is not chance."""
+    words = re.findall(r"[a-z0-9']+", body.lower())
+    if len(words) < span:
+        return False
+    flat = " ".join(re.findall(r"[a-z0-9']+", text.lower()))
+    return any(" ".join(words[i:i + span]) in flat
+               for i in range(len(words) - span + 1))
 
 
 def _finish(s, roots):
@@ -207,11 +227,14 @@ def _finish(s, roots):
     for page, (ts, origin, cid) in s["_hands"].items():
         tail = "/".join(page.split("/")[-2:])
         used = any(o >= ts for o in s["_opens"].get(page, []))
-        if not used:
+        if origin == "ruling":
+            body = s["_rulings"].get(page, "")
+            used = any(t > ts and _quotes(body, txt) for t, txt in s["_texts"])
+        elif not used:
             # A cited path, or the cube id itself, after the hand counts.
             used = any(t > ts and (tail in txt or (cid and cid in txt)) for t, txt in s["_texts"])
         s["handed"].append({"page": page, "origin": origin, "ts": ts, "used": used})
-    for k in ("_opens", "_hands", "_texts"):
+    for k in ("_opens", "_hands", "_texts", "_rulings"):
         del s[k]
     return s
 
@@ -579,5 +602,6 @@ def week_report(store="~/.helicon/readtrail.db", now=None, roots=None, pop=None)
         "unread_sample": un_shown[:15],
         "m2_helicon_30d": m2(d30), "m2_helicon_7d": m2(d7),
         "m2_router_30d": m2(d30, "router"),
+        "m2_ruling_30d": m2(d30, "ruling"), "m2_ruling_7d": m2(d7, "ruling"),
         "helicon_nonpage_handed_30d": nonpage,
     }

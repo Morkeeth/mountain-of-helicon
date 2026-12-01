@@ -119,3 +119,33 @@ def test_private_and_career_pages_are_hidden():
     assert readtrail.hidden("vault/04 Personal/journal/2026.md") == "private"
     assert readtrail.hidden("~/Downloads/CVs-20nov/cover-letter.md") == "career"
     assert readtrail.hidden("vault/notes/alpha.md") is None
+
+
+RULING = ("## Helicon: the current ruling for this prompt\n"
+          "2026-11-20: Kiteworks launch is no longer planned. Oscar cancelled it.\n"
+          "source: panel card kite-1\n(/x/rulings.jsonl:7, matched on: kitework, launch.)")
+
+
+def _ruling_session(tmp_path, reply):
+    rows = [
+        {"type": "attachment", "timestamp": "2026-11-20T10:00:00Z",
+         "attachment": {"type": "hook_additional_context", "content": [RULING]}},
+        {"type": "assistant", "timestamp": "2026-11-20T10:00:05Z",
+         "message": {"content": [{"type": "text", "text": reply}]}},
+    ]
+    return _w(tmp_path / "claude-ruling.jsonl", rows)
+
+
+def test_handed_ruling_said_back_counts_as_used(tmp_path):
+    s = readtrail.parse_claude(_ruling_session(
+        tmp_path, "The Kiteworks launch is no longer planned, so I will not schedule it."), ROOTS, CUBES.get)
+    hands = [h for h in s["handed"] if h["origin"] == "ruling"]
+    assert len(hands) == 1 and hands[0]["used"] is True
+
+
+def test_handed_ruling_ignored_does_not_count(tmp_path):
+    s = readtrail.parse_claude(_ruling_session(
+        tmp_path, "I scheduled the launch for Friday."), ROOTS, CUBES.get)
+    hands = [h for h in s["handed"] if h["origin"] == "ruling"]
+    assert len(hands) == 1 and hands[0]["used"] is False
+    assert readtrail.m2_share([s], origin="ruling") == {"used": 0, "handed": 1, "share": 0.0}

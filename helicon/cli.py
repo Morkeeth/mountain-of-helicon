@@ -4625,6 +4625,10 @@ class _HeliconArgumentParser(argparse.ArgumentParser):
 
 
 def main():
+    # `helicon map` owns its own arguments and needs no Helicon config or DB.
+    if len(sys.argv) > 1 and sys.argv[1] == "map":
+        from helicon import index_map
+        sys.exit(index_map.main(sys.argv[2:]))
     parser = _HeliconArgumentParser(
         prog="helicon",
         usage="helicon [-h] <command> ...",
