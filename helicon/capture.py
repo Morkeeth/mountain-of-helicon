@@ -511,6 +511,20 @@ def _lookup_seen(conn, session: str) -> set:
     return seen
 
 
+def _lane_only(cwd: str) -> bool:
+    """True when the folder holds a real, readable `.lane-only` file of 1 to
+    2,000 bytes. A session that starts there works on one project only, and a
+    ruling log covers every project, so no ruling is handed to it. A link is
+    not followed. The same test as the operator's session-start hooks."""
+    marker = os.path.join(cwd, ".lane-only")
+    try:
+        if os.path.islink(marker) or not os.path.isfile(marker):
+            return False
+        return 1 <= os.path.getsize(marker) <= 2000 and os.access(marker, os.R_OK)
+    except OSError:
+        return False
+
+
 def hook_current_ruling(conn, cwd, session="", prompt="", config=None) -> str | None:
     """The operator's newest ruling on the subject this prompt names, or None.
 
@@ -524,7 +538,7 @@ def hook_current_ruling(conn, cwd, session="", prompt="", config=None) -> str | 
     prompt = (prompt or "").strip()
     if not prompt or len(prompt.split()) > cfg["max_prompt_words"]:
         return None
-    if _is_private(cwd or ""):
+    if _is_private(cwd or "") or _lane_only(cwd or ""):
         return None
     hit = current_ruling.pick(
         prompt, current_ruling.load(cfg["path"], cfg["exclude_text"]), cfg)

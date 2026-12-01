@@ -106,3 +106,18 @@ def test_hook_hands_one_ruling_once_per_session(tmp_path, log):
     assert capture.hook_current_ruling(conn, str(tmp_path), "s1", ask, config) is None
     assert capture.hook_current_ruling(conn, str(tmp_path), "s2", ask, config)
     assert capture.hook_current_ruling(conn, str(tmp_path), "s3", "yes do it", config) is None
+
+
+def test_hook_hands_nothing_in_a_lane_only_folder(tmp_path, log):
+    conn = init_db(str(tmp_path / "store.db"))
+    config = _config(tmp_path, log, True)
+    ask = "is the Kiteworks launch still planned"
+    lane = tmp_path / "lane"; lane.mkdir()
+    (lane / ".lane-only").write_text("project: kite\n")
+    assert capture.hook_current_ruling(conn, str(lane), "l1", ask, config) is None
+    for name, body in (("empty", ""), ("big", "x" * 2500)):
+        d = tmp_path / name; d.mkdir(); (d / ".lane-only").write_text(body)
+        assert capture.hook_current_ruling(conn, str(d), "l-" + name, ask, config)
+    linked = tmp_path / "linked"; linked.mkdir()
+    (linked / ".lane-only").symlink_to(lane / ".lane-only")
+    assert capture.hook_current_ruling(conn, str(linked), "l-link", ask, config)
