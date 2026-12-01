@@ -70,3 +70,16 @@ def test_private_path_is_counted_not_read(tmp_path):
     rep = homes.scan(cfg)
     assert rep["hidden_private_files"] == 1
     assert "day.md" not in homes.render(rep)
+
+
+def test_a_pointer_stub_is_counted_and_is_not_a_duplicate(tmp_path):
+    cfg = _config(tmp_path)
+    side = tmp_path / "side" / "memory"
+    side.mkdir(parents=True)
+    for name in ("a.md", "b.md"):
+        (side / name).write_text("HELICON-STUB: this memory lives in the main memory folder.\nRead: ~/main/" + name + "\n")
+    cfg["homes"].append({"name": "side", "kind": "memory", "paths": [str(side / "*.md")], "needs": ["type"]})
+    rep = homes.scan(cfg)
+    assert rep["pointers"] == 2
+    assert len(rep["duplicates"]) == 1          # only the planted rule, not the stub line
+    assert not [u for u in rep["unlabelled"] if "/side/" in u["path"]]

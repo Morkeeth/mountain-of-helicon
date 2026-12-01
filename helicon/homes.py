@@ -26,6 +26,9 @@ import os
 import re
 
 MIN_WORDS = 8
+# A file that starts with this marker is a pointer to the item's one home (the
+# same marker `helicon map` uses). It is counted, and it is not an item.
+STUB_MARKER = "HELICON-STUB:"
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 _FIELD = re.compile(r"^[ \t]*([A-Za-z_][\w-]*):[ \t]*(.*)$", re.M)
 _WORD = re.compile(r"[a-z0-9']+")
@@ -104,7 +107,7 @@ def scan(config):
     cfg = settings(config)
     seen = {}       # normalised line -> [(home, path, line number)]
     unlabelled = []
-    homes, hidden = [], 0
+    homes, hidden, pointers = [], 0, 0
     for home in cfg["homes"]:
         files = _files(home)
         homes.append({"name": home.get("name", ""), "kind": home.get("kind", ""),
@@ -114,6 +117,9 @@ def scan(config):
                 hidden += 1
                 continue
             text = _read(path)
+            if text.lstrip().startswith(STUB_MARKER):
+                pointers += 1
+                continue
             fields = front_matter(text)
             for need in home.get("needs") or []:
                 value = fields.get(need, "")
@@ -143,6 +149,7 @@ def scan(config):
     return {
         "homes": homes,
         "hidden_private_files": hidden,
+        "pointers": pointers,
         "duplicates": duplicates,
         "duplicates_across_homes": sum(1 for d in duplicates if len(d["homes"]) > 1),
         "unlabelled": unlabelled,
@@ -161,7 +168,8 @@ def render(rep, limit=10):
         f"{len(rep['duplicates'])} lines are saved in two or more files "
         f"({rep['duplicates_across_homes']} cross two homes). "
         f"{len(rep['unlabelled'])} files lack the label their home needs. "
-        f"{rep['hidden_private_files']} private files were counted, not read.")
+        f"{rep['hidden_private_files']} private files were counted, not read. "
+        f"{rep.get('pointers', 0)} files are pointers to their home.")
     for dup in rep["duplicates"][:limit]:
         lines.append(f"- SAME LINE in {len(dup['places'])} places: \"{dup['text'][:110]}\"")
         for place in dup["places"][:4]:
