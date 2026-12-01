@@ -160,7 +160,7 @@ def test_claude_md_table_list_drift_is_caught(repo):
     """A shortened table list cannot pass by lowering its declared count."""
     _mutate(repo, "CLAUDE.md",
             ", work_wagers, work_evidence, work_skill_reviews, next_moves, surface_opens, weekly_measurements, context_corrections, correction_rules)", ")")
-    _mutate(repo, "CLAUDE.md", "(43 tables:", "(23 tables:")
+    _mutate(repo, "CLAUDE.md", "(48 tables:", "(23 tables:")
     assert _fails(check_lists(str(repo)), "tables list", "CLAUDE.md")
 
 
