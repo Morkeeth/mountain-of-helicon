@@ -32,7 +32,8 @@ ROWS = [
 @pytest.fixture
 def log(tmp_path):
     path = tmp_path / "rulings.jsonl"
-    path.write_text("\n".join(json.dumps(r) for r in ROWS) + "\n")
+    path.write_text("\n".join(
+        json.dumps({"private": False, **r}) for r in ROWS) + "\n")
     return str(path)
 
 
@@ -50,6 +51,13 @@ def test_newest_ruling_on_the_subject_wins(rows):
 def test_private_superseded_and_excluded_rows_are_not_loaded(rows):
     texts = " ".join(r["text"] for r in rows)
     assert "harbour" not in texts and "budget" not in texts and "salary" not in texts
+
+
+def test_a_ruling_with_no_private_flag_is_not_loaded(tmp_path):
+    path = tmp_path / "r.jsonl"
+    path.write_text(json.dumps({"ts": "2026-11-01T10:00:00+00:00",
+                                "text": "Kiteworks launch is planned."}) + "\n")
+    assert cr.load(str(path)) == []
 
 
 def test_common_words_get_nothing(rows):

@@ -72,7 +72,9 @@ def load(path, exclude="", before=""):
                 continue
             text = str(row.get("text") or "").strip()
             ts = str(row.get("ts") or "")
-            if not text or row.get("private"):
+            # Unknown is not public: a ruling is handed over only when it
+            # says private: false outright, the same rule as the page lookup.
+            if not text or row.get("private") is not False:
                 continue
             if str(row.get("value") or "").lower() in _DEAD:
                 continue

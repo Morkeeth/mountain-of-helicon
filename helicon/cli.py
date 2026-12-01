@@ -4370,6 +4370,27 @@ def cmd_skills_review(args):
     print(render_review(review(days=args.days)))
 
 
+def cmd_rows(args):
+    """Open task rows beside the newest ruling that names each one."""
+    import json as _json
+    from helicon import open_rows
+    from helicon.config import load_config
+    try:
+        config = load_config() or {}
+    except Exception:
+        config = {}
+    if getattr(args, "file", None):
+        config = {**config, "rows": {"files": list(args.file)}}
+    if getattr(args, "rulings", None):
+        config = {**config, "lookup": {**(config.get("lookup") or {}),
+                                       "rulings": [args.rulings]}}
+    rep = open_rows.report(config)
+    if args.json:
+        print(_json.dumps(rep, indent=2))
+        return
+    print(open_rows.render(rep, limit=args.limit))
+
+
 def cmd_trail(args):
     import json as _json
     import sys as _sys
@@ -5075,6 +5096,12 @@ def main():
     trail_p.add_argument("--store", default="~/.helicon/readtrail.db", help="Read-trail store (separate from the memory store)")
     trail_p.add_argument("--json", action="store_true", help="Print the weekly numbers as JSON")
 
+    rows_p = sub.add_parser("rows", help="Open task rows, each beside the newest ruling that names it")
+    rows_p.add_argument("--file", action="append", help="Task file to read (repeatable). Default: rows.files in the config")
+    rows_p.add_argument("--rulings", help="Ruling log to read. Default: lookup.rulings in the config")
+    rows_p.add_argument("--limit", type=int, default=0, help="Show only the N rows with the newest rulings")
+    rows_p.add_argument("--json", action="store_true", help="Print the full join as JSON")
+
     witness_p = sub.add_parser("witness", help="Claim-witness ledger: agent claims in prose vs the tool evidence in the trace (keyless, local)")
     witness_p.add_argument("transcript", nargs="?", default=None,
                            help="Path to a session .jsonl (default: newest under ~/.claude/projects)")
@@ -5219,6 +5246,7 @@ def main():
         "followed": cmd_followed,
         "skills-review": cmd_skills_review,
         "trail": cmd_trail,
+        "rows": cmd_rows,
         "review": cmd_review,
         "review-queue": cmd_review_queue,
         "optimize": cmd_optimize,
@@ -5254,7 +5282,7 @@ def main():
     SELF_CONFIGURING = (
         "init", "doctor", "truth", "mcp", "ci", "board", "bench", "demo",
         "doorway", "sweep", "magnet", "setup", "witness", "followed", "skills-review",
-        "trail", "review", "fix", "outcomes", "judge-preview", "judge-compare",
+        "trail", "rows", "review", "fix", "outcomes", "judge-preview", "judge-compare",
         "teach", "start",
     )
     has_explicit_bench_db = (
