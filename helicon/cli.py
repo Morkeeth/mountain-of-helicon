@@ -4416,7 +4416,8 @@ def cmd_week(args):
         config = load_config() or {}
     except Exception:
         config = {}
-    card = week.collect(config, trail_store=args.store, hubs_config=args.hubs or "")
+    card = week.collect(config, trail_store=args.store, hubs_config=args.hubs or "",
+                        history=args.history, record=args.record)
     if args.json:
         print(_json.dumps(card, indent=2))
         return
@@ -5139,6 +5140,8 @@ def main():
     week_p = sub.add_parser("week", help="The weekly index card: checks for the four jobs, and three decisions at most")
     week_p.add_argument("--store", default="~/.helicon/readtrail.db", help="Read-trail store")
     week_p.add_argument("--hubs", help="Hub map config. Default: ~/.helicon/index-hubs.json")
+    week_p.add_argument("--history", default="~/.helicon/week-history.jsonl", help="File that keeps one unread-page reading per recorded run")
+    week_p.add_argument("--record", action="store_true", help="Append this run's reading to the history file (the weekly job sets this)")
     week_p.add_argument("--json", action="store_true", help="Print the card as JSON")
 
     rows_p = sub.add_parser("rows", help="Open task rows, each beside the newest ruling that names it")

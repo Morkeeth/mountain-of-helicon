@@ -13,7 +13,7 @@ Gates, in order:
      content words.
   2. Privacy: the prompt and the ruling pass the same exclusion as the lookup.
   3. Anchor: one matched word is a name in the log (a word the rulings write
-     with a capital: FAVOUR, LaCie, bagelHQ) or a word used in three rulings
+     with a capital: a product, a tool, a place) or a word used in three rulings
      or fewer (an id, a handle, a PR number). A prompt
      made of common words ("looks good, ship it") names no subject, so there
      is no ruling for it.
@@ -94,7 +94,7 @@ _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9'\-]+")
 
 def names(rows, share=0.7):
     """Words the log writes as names: they carry a capital letter in most of
-    their uses (FAVOUR, LaCie, bagelHQ), and are used more than once. A common
+    their uses (a product, a tool, a place), and are used more than once. A common
     word that opens sentences is also written in lower case elsewhere, so the
     share test drops it. Stemmed like every other word."""
     cap, low = {}, {}

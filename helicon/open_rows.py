@@ -1,4 +1,4 @@
-"""Open task rows, each beside the newest ruling that names it.
+"""Open task rows, each beside the latest ruling that names it.
 
 A task list and a ruling log drift apart. The row keeps the words it was
 written with, and a later ruling changes the date, the owner or the next step.
@@ -144,9 +144,10 @@ def render(rep, limit=0, width=220):
                    key=lambda r: r["ruling"]["date"], reverse=True)
     if limit:
         shown = shown[:limit]
-    lines = [f"Helicon rows: {rep['open']} open, {rep['with_ruling']} have a newer "
-             f"ruling on record, {rep['no_ruling']} have none, {rep['hidden']} hidden "
-             "(private). The ruling is the newer line. Check the object before you act."]
+    lines = [f"Helicon rows: {rep['open']} open, {rep['with_ruling']} have a ruling "
+             f"on record that names them, {rep['no_ruling']} have none, {rep['hidden']} hidden "
+             "(private). A ruling can be the one that made the row, or a later change: "
+             "read its date. Check the object before you act."]
     for row in shown:
         lines.append(f"- {row['id']}")
         lines.append(f"    row:    {row['text'][:width]}")
