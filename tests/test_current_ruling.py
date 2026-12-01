@@ -18,7 +18,7 @@ from helicon.db import init_db
 ROWS = [
     {"ts": "2026-09-15T10:00:00+00:00", "text": "The team keeps the name Kiteworks."},
     {"ts": "2026-10-01T10:00:00+00:00", "text": "Kiteworks launch is planned for the north meadow in spring."},
-    {"ts": "2026-11-20T10:00:00+00:00", "text": "Kiteworks launch is no longer planned. Oscar cancelled it."},
+    {"ts": "2026-11-20T10:00:00+00:00", "text": "Kiteworks launch is no longer planned. The owner cancelled it."},
     {"ts": "2026-11-21T10:00:00+00:00", "text": "Kiteworks budget stays at the old level.", "value": "superseded"},
     {"ts": "2026-11-22T10:00:00+00:00", "text": "Kiteworks launch moves to the harbour.", "private": True},
     {"ts": "2026-11-23T10:00:00+00:00", "text": "Kiteworks salary bands for the launch crew are fixed."},

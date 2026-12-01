@@ -41,14 +41,26 @@ class Roots:
 
 
 def default_roots() -> Roots:
+    """The operator's own roots, found on the machine and never named here.
+
+    Vaults: HELICON_VAULTS (paths joined by the OS path separator), else every
+    Obsidian vault in iCloud plus a local mirror when one exists. Memory: the
+    Claude Code memory folder of the home directory, whose name Claude Code
+    derives from the home path."""
     home = os.path.expanduser("~")
+    listed = os.environ.get("HELICON_VAULTS")
+    if listed:
+        vaults = [os.path.expanduser(v) for v in listed.split(os.pathsep) if v]
+    else:
+        icloud = os.path.join(home, "Library/Mobile Documents/iCloud~md~obsidian/Documents")
+        vaults = sorted(glob.glob(os.path.join(icloud, "*", "")))
+        vaults = [v.rstrip("/") for v in vaults]
+        vaults.append(os.path.join(home, "CODE/vault-mirror/vault"))
+    project = "-" + home.strip("/").replace("/", "-")
     return Roots(
         home=home,
-        vaults=[
-            os.path.join(home, "Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian LIFE"),
-            os.path.join(home, "CODE/vault-mirror/vault"),
-        ],
-        memory=os.path.join(home, ".claude/projects/-Users-morkeeth/memory"),
+        vaults=vaults,
+        memory=os.path.join(home, ".claude/projects", project, "memory"),
     )
 
 

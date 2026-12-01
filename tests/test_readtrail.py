@@ -122,7 +122,7 @@ def test_private_and_career_pages_are_hidden():
 
 
 RULING = ("## Helicon: the current ruling for this prompt\n"
-          "2026-11-20: Kiteworks launch is no longer planned. Oscar cancelled it.\n"
+          "2026-11-20: Kiteworks launch is no longer planned. The owner cancelled it.\n"
           "source: panel card kite-1\n(/x/rulings.jsonl:7, matched on: kitework, launch.)")
 
 
