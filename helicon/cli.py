@@ -4391,6 +4391,38 @@ def cmd_rows(args):
     print(open_rows.render(rep, limit=args.limit))
 
 
+def cmd_homes(args):
+    """The same rule in two homes, and items without the label their home needs."""
+    import json as _json
+    from helicon import homes
+    from helicon.config import load_config
+    try:
+        config = load_config() or {}
+    except Exception:
+        config = {}
+    rep = homes.scan(config)
+    if args.json:
+        print(_json.dumps(rep, indent=2))
+        return
+    print(homes.render(rep, limit=args.limit))
+
+
+def cmd_week(args):
+    """The weekly index card: the checks for the four jobs, and three decisions at most."""
+    import json as _json
+    from helicon import week
+    from helicon.config import load_config
+    try:
+        config = load_config() or {}
+    except Exception:
+        config = {}
+    card = week.collect(config, trail_store=args.store, hubs_config=args.hubs or "")
+    if args.json:
+        print(_json.dumps(card, indent=2))
+        return
+    print(week.render(card))
+
+
 def cmd_trail(args):
     import json as _json
     import sys as _sys
@@ -5100,6 +5132,15 @@ def main():
     trail_p.add_argument("--store", default="~/.helicon/readtrail.db", help="Read-trail store (separate from the memory store)")
     trail_p.add_argument("--json", action="store_true", help="Print the weekly numbers as JSON")
 
+    homes_p = sub.add_parser("homes", help="The same rule saved in two homes, and items without the label their home needs")
+    homes_p.add_argument("--limit", type=int, default=10, help="Rows to print for each finding type")
+    homes_p.add_argument("--json", action="store_true", help="Print the full scan as JSON")
+
+    week_p = sub.add_parser("week", help="The weekly index card: checks for the four jobs, and three decisions at most")
+    week_p.add_argument("--store", default="~/.helicon/readtrail.db", help="Read-trail store")
+    week_p.add_argument("--hubs", help="Hub map config. Default: ~/.helicon/index-hubs.json")
+    week_p.add_argument("--json", action="store_true", help="Print the card as JSON")
+
     rows_p = sub.add_parser("rows", help="Open task rows, each beside the newest ruling that names it")
     rows_p.add_argument("--file", action="append", help="Task file to read (repeatable). Default: rows.files in the config")
     rows_p.add_argument("--rulings", help="Ruling log to read. Default: lookup.rulings in the config")
@@ -5251,6 +5292,8 @@ def main():
         "skills-review": cmd_skills_review,
         "trail": cmd_trail,
         "rows": cmd_rows,
+        "homes": cmd_homes,
+        "week": cmd_week,
         "review": cmd_review,
         "review-queue": cmd_review_queue,
         "optimize": cmd_optimize,
@@ -5286,7 +5329,7 @@ def main():
     SELF_CONFIGURING = (
         "init", "doctor", "truth", "mcp", "ci", "board", "bench", "demo",
         "doorway", "sweep", "magnet", "setup", "witness", "followed", "skills-review",
-        "trail", "rows", "review", "fix", "outcomes", "judge-preview", "judge-compare",
+        "trail", "rows", "homes", "week", "review", "fix", "outcomes", "judge-preview", "judge-compare",
         "teach", "start",
     )
     has_explicit_bench_db = (
