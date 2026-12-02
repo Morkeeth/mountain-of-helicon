@@ -414,3 +414,34 @@ def test_context_findings_reads_a_dotfiles_symlink(tmp_path, monkeypatch):
     got = context_findings()
     assert any(item["key"].endswith("/.claude/CLAUDE.md") for item in got)
     assert any("25,000 chars" in item["evidence"] for item in got)
+
+
+def _plist_xml(body: str) -> str:
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+            + body + '</dict></plist>')
+
+
+def test_fast_timer_gets_a_30_minute_floor():
+    """12 Nov 2026: 1 to 3 minute timers were called dead at 0.1 h under load."""
+    from helicon.stackwatch import _silence_threshold
+    assert _silence_threshold(0.5) == 30
+    assert _silence_threshold(3) == 30
+    assert _silence_threshold(60) == 180     # normal jobs keep 3x
+
+
+def test_keepalive_job_is_continuous_not_a_timer(tmp_path):
+    """A KeepAlive job is never read as 'every 0min'."""
+    agents, log = tmp_path / "agents", tmp_path / "k.log"
+    agents.mkdir()
+    log.write_text("ran")
+    (agents / "com.test.keep.plist").write_text(_plist_xml(
+        f'<key>Label</key><string>com.test.keep</string><key>KeepAlive</key><true/>'
+        f'<key>StartInterval</key><integer>30</integer>'
+        f'<key>StandardOutPath</key><string>{log}</string>'))
+    (agents / "com.test.fast.plist").write_text(_plist_xml(
+        f'<key>Label</key><string>com.test.fast</string>'
+        f'<key>StartInterval</key><integer>30</integer>'
+        f'<key>StandardOutPath</key><string>{log}</string>'))
+    found = _launchd_routines(str(agents))
+    assert [f[0] for f in found] == ["com.test.fast"]
+    assert "every 30s" in found[0][3]

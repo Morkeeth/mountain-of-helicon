@@ -21,6 +21,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 
 ROT_HIGH = 60  # truth score from which a memory file counts as rotten here
 SKILL_DIRS = ("~/.claude/skills", "~/.agents/skills", "~/.cursor/skills", "~/.codex/skills")
@@ -112,6 +113,76 @@ def _trace_db(home=None):
     return path if os.path.isfile(path) else None
 
 
+_SKILL_SQL = ("text LIKE 'Launching skill:%' OR text LIKE '[Skill.%' "
+              "OR text LIKE '%/skills/%/SKILL.md%'")
+
+
+def _skills_in(texts):
+    opened = set()
+    for (text,) in texts:
+        head = (text or "")[:600]
+        for name in re.findall(r"^Launching skill: ([\w:.-]+)", head):
+            opened.add(name.split(":")[-1])
+        for name in re.findall(r"\[Skill\.skill\]\s*([\w:.-]+)", head):
+            opened.add(name.split(":")[-1])
+        if re.match(r"\[(Read|Bash)\.", head):
+            opened.update(re.findall(r"/skills/([\w.-]+)/SKILL\.md", head))
+    return opened
+
+
+def _file_facts(db, home=None):
+    """Session id and skills opened, per transcript file, kept between runs.
+
+    The messages table is 1.7 GB on Oscar's machine and the indexer rewrites it every
+    few minutes. Scanning it whole took 6 s (sessions) and 12 s (skills), so the start
+    card hit its 8 s deadline (20 Nov 2026). The `indexed` table lists each file with
+    its mtime; only files whose mtime moved are reread, through idx_msg_source.
+    Returns None when the index has no per-file columns (old schema); callers then scan.
+    """
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(messages)")}
+        has_indexed = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='indexed'").fetchone()
+        if "session_file" not in cols or not has_indexed:
+            return None
+        current = dict(con.execute("SELECT session_file, mtime FROM indexed"))
+        cache = os.path.join(home or os.path.expanduser("~"), ".helicon", "start-files-cache.json")
+        try:
+            saved = json.load(open(cache, encoding="utf-8"))
+            files = saved["files"] if saved.get("db") == db and saved.get("version") == 1 else {}
+        except (OSError, ValueError, KeyError, TypeError):
+            files = {}
+        files = {f: v for f, v in files.items() if f in current}
+        changed = [f for f, m in current.items() if f not in files or files[f][0] != m]
+
+        def save():
+            try:
+                os.makedirs(os.path.dirname(cache), exist_ok=True)
+                tmp = cache + ".tmp"
+                json.dump({"version": 1, "db": db, "files": files}, open(tmp, "w", encoding="utf-8"))
+                os.replace(tmp, cache)
+            except OSError:
+                pass
+
+        # A cold build reads every file (about 18 s on Oscar's index) and the wrapper kills the
+        # stage at 8 s. Saving every 2 s means a killed run still moves the cache forward.
+        last = time.monotonic()
+        for f in changed:
+            row = con.execute("SELECT session_id FROM messages WHERE session_file=? LIMIT 1", (f,)).fetchone()
+            skills = _skills_in(con.execute(
+                f"SELECT text FROM messages WHERE session_file=? AND ({_SKILL_SQL})", (f,)))
+            files[f] = [current[f], row[0] if row else None, sorted(skills)]
+            if time.monotonic() - last > 2:
+                save()
+                last = time.monotonic()
+        if changed:
+            save()
+        return files
+    finally:
+        con.close()
+
+
 def read_skills(home=None):
     """Installed skills, and how many were ever opened in the indexed transcripts."""
     names = installed_skills(home)
@@ -121,48 +192,22 @@ def read_skills(home=None):
     if not db:
         return {"found": True, "installed": len(names), "opened_known": False,
                 "why": "no transcript index, so use is unknown"}
-    # The scan reads every message, which takes seconds. The answer only changes when
-    # the index or the installed set changes, so it is kept until one of them does.
-    stat = os.stat(db)
-    key = [stat.st_size, int(stat.st_mtime), sorted(names)]
-    cache = os.path.join(os.path.expanduser("~"), ".helicon", "skills-cache.json") if home is None else None
-    if cache:
-        try:
-            saved = json.load(open(cache, encoding="utf-8"))
-            if saved.get("key") == key:
-                return saved["result"]
-        except (OSError, ValueError, KeyError):
-            pass
-    opened = set()
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        rows = con.execute(
-            "SELECT text FROM messages WHERE text LIKE 'Launching skill:%' "
-            "OR text LIKE '[Skill.%' OR text LIKE '%/skills/%/SKILL.md%'"
-        )
-        for (text,) in rows:
-            head = text[:600]
-            for name in re.findall(r"^Launching skill: ([\w:.-]+)", head):
-                opened.add(name.split(":")[-1])
-            for name in re.findall(r"\[Skill\.skill\]\s*([\w:.-]+)", head):
-                opened.add(name.split(":")[-1])
-            if re.match(r"\[(Read|Bash)\.", head):
-                opened.update(re.findall(r"/skills/([\w.-]+)/SKILL\.md", head))
+        files = _file_facts(db, home)
+        if files is not None:
+            opened = set().union(*(set(v[2]) for v in files.values())) if files else set()
+        else:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                opened = _skills_in(con.execute(f"SELECT text FROM messages WHERE {_SKILL_SQL}"))
+            finally:
+                con.close()
     except sqlite3.Error:
         return {"found": True, "installed": len(names), "opened_known": False,
                 "why": "the transcript index could not be read"}
-    finally:
-        con.close()
     never = sorted(names - opened)
-    result = {"found": True, "read": db, "installed": len(names), "opened_known": True,
-              "never_opened": len(never), "never_opened_names": never}
-    if cache:
-        try:
-            os.makedirs(os.path.dirname(cache), exist_ok=True)
-            json.dump({"key": key, "result": result}, open(cache, "w", encoding="utf-8"))
-        except OSError:
-            pass
-    return result
+    return {"found": True, "read": db, "installed": len(names), "opened_known": True,
+            "never_opened": len(never), "never_opened_names": never}
 
 
 def read_index(home=None):
@@ -170,21 +215,31 @@ def read_index(home=None):
     db = _trace_db(home)
     if not db:
         return {"found": False, "why": "no transcript index (run transcripto index)"}
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        sessions, newest = con.execute(
-            "SELECT COUNT(DISTINCT session_id), MAX(ts) FROM messages"
-        ).fetchone()
+        files = _file_facts(db, home)
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         try:
-            warned = con.execute(
-                "SELECT COUNT(*) FROM v_index_health WHERE warnings NOT IN ('[]', '')"
-            ).fetchone()[0]
-        except sqlite3.Error:
-            warned = None
+            if files is not None:
+                sessions = len({v[1] for v in files.values() if v[1] is not None})
+                # is_human is 0, 1 or NULL. MAX per value walks idx_msg_human(is_human, ts).
+                if con.execute("SELECT 1 FROM sqlite_master WHERE name='idx_msg_human'").fetchone():
+                    newest = max(con.execute(f"SELECT MAX(ts) FROM messages WHERE {w}").fetchone()[0] or ""
+                                 for w in ("is_human = 0", "is_human = 1", "is_human IS NULL"))
+                else:
+                    newest = con.execute("SELECT MAX(ts) FROM messages").fetchone()[0]
+            else:
+                sessions, newest = con.execute(
+                    "SELECT COUNT(DISTINCT session_id), MAX(ts) FROM messages").fetchone()
+            try:
+                warned = con.execute(
+                    "SELECT COUNT(*) FROM v_index_health WHERE warnings NOT IN ('[]', '')"
+                ).fetchone()[0]
+            except sqlite3.Error:
+                warned = None
+        finally:
+            con.close()
     except sqlite3.Error:
         return {"found": False, "read": db, "why": "the transcript index could not be read"}
-    finally:
-        con.close()
     return {"found": True, "read": db, "sessions": sessions, "newest": (newest or "")[:10],
             "files_with_warnings": warned}
 
@@ -421,7 +476,9 @@ def read_routines(home=None):
                     state[parts[2]] = (parts[0], parts[1])
         except (OSError, subprocess.TimeoutExpired):
             state = {}
-    running = failed = missing = idle = 0
+    loaded = failed = missing = idle = 0
+    failed_jobs = []
+    missing_jobs = []
     for path in files:
         try:
             with open(path, "rb") as handle:
@@ -432,10 +489,12 @@ def read_routines(home=None):
         program = next((a for a in (job.get("ProgramArguments") or [job.get("Program", "")]) if str(a).startswith("/")), "")
         if program and not os.path.exists(program):
             missing += 1
+            missing_jobs.append({"label": label, "program": program})
         if label in state:
-            running += 1
+            loaded += 1
             if _job_failed(*state[label]):
                 failed += 1
+                failed_jobs.append({"label": label, "last_exit": state[label][1]})
         else:
             idle += 1
     cron = 0
@@ -455,8 +514,13 @@ def read_routines(home=None):
         cloud = None
     if not files and not cron and not cloud:
         return {"found": False, "why": "no scheduled jobs on this machine"}
-    return {"found": True, "read": folder, "jobs": len(files), "running": running, "failed": failed,
-            "missing_program": missing, "not_running": idle, "backups": backups, "cron_lines": cron,
+    return {"found": True, "read": folder, "jobs": len(files),
+            "loaded": loaded, "not_loaded": idle,
+            # Compatibility aliases for cards saved before the wording fix.
+            "running": loaded, "not_running": idle,
+            "failed": failed, "failed_jobs": failed_jobs,
+            "missing_program": missing, "missing_jobs": missing_jobs,
+            "backups": backups, "cron_lines": cron,
             "known": bool(state) or not files, "cloud": cloud}
 
 
@@ -534,14 +598,16 @@ def system_plain(card):
                 bits.append(f"{rt['failed']} failed their last run." if rt["failed"] else "None failed its last run.")
             if rt.get("missing_program"):
                 bits.append(f"{_n(rt['missing_program'], 'job')} point at something that no longer exists.")
-            number, unit = (rt["running"], f"of {rt['jobs']}") if rt.get("known") else (rt["jobs"], "jobs")
-            lead = "scheduled jobs are running." if rt.get("known") else "scheduled job files were found. Which ones run is unknown here."
+            loaded = rt.get("loaded", rt.get("running", 0))
+            not_loaded = rt.get("not_loaded", rt.get("not_running", 0))
+            number, unit = (loaded, f"of {rt['jobs']}") if rt.get("known") else (rt["jobs"], "jobs")
+            lead = "scheduled jobs are loaded." if rt.get("known") else "scheduled job files were found. Which ones are loaded is unknown here."
             rows.append({"label": "Routines", "number": number, "unit": unit, "text": " ".join([lead] + bits),
-                         "part": rt["failed"] if rt.get("known") else None, "whole": rt["running"] if rt.get("known") else None})
-            left = rt.get("not_running", 0) + rt.get("backups", 0)
+                         "part": rt["failed"] if rt.get("known") else None, "whole": loaded if rt.get("known") else None})
+            left = not_loaded + rt.get("backups", 0)
             if rt.get("known") and left:
                 rows.append({"label": "Left behind", "number": left, "unit": "files",
-                             "text": f"sit unused in the same folder: {rt['not_running']} job files that are not running and {_n(rt['backups'], 'backup copy', 'backup copies')}."})
+                             "text": f"sit unused in the same folder: {not_loaded} job files that are not loaded and {_n(rt['backups'], 'backup copy', 'backup copies')}."})
         if rt.get("cron_lines"):
             rows.append({"label": "Cron", "number": rt["cron_lines"], "unit": "lines",
                          "text": "in the classic timer table. Helicon counts them and does not check them yet."})
@@ -813,7 +879,7 @@ def share(card):
     else:
         out["work"] = None
     rt, size, stall = (card.get(k) or {} for k in ("routines", "size", "stalled"))
-    out["routines"] = ({k: rt.get(k) for k in ("jobs", "running", "failed", "missing_program", "not_running", "backups", "cron_lines")}
+    out["routines"] = ({k: rt.get(k) for k in ("jobs", "loaded", "running", "failed", "missing_program", "not_loaded", "not_running", "backups", "cron_lines")}
                        | {"cloud_on": (rt.get("cloud") or {}).get("on"), "cloud_off": (rt.get("cloud") or {}).get("off")}) if rt.get("found") else None
     out["size"] = {k: size.get(k) for k in ("always_loaded_chars", "notes", "long_notes")} if size.get("found") else None
     out["stalled"] = {k: stall.get(k) for k in ("projects", "stalled", "days")} if stall.get("found") else None
@@ -834,7 +900,8 @@ def menu_line(card):
     if mem.get("found") and mem.get("rotten"):
         parts.append(f"{_n(mem['rotten'], 'note')} out of date")
     if rt.get("known") and rt.get("failed"):
-        parts.append(f"{_n(rt['failed'], 'job')} failing")
+        failed = rt["failed"]
+        parts.append(f"{_n(failed, 'job')} failed its last run" if failed == 1 else f"{failed} jobs failed their last run")
     if not parts:
         return "All in order", 0
     return " · ".join(parts[:3]), len(parts)

@@ -43,6 +43,8 @@ from helicon.db import insert_audit
 CONTEXT_BUDGET_TOKENS = 6000
 LOG_SILENCE_FACTOR = 3.0
 DAILY_GRACE_MINUTES = 6 * 60
+FAST_TIMER_MINUTES = 3
+FAST_TIMER_FLOOR_MINUTES = 30
 
 
 def _cron_interval_minutes(spec: str) -> float | None:
@@ -78,6 +80,10 @@ def _silence_threshold(interval_min: float) -> float:
     noise); for a daily job, one missed run IS the failure."""
     if interval_min >= 12 * 60:
         return interval_min + DAILY_GRACE_MINUTES
+    # 12 Nov 2026: a 1 to 3 minute timer under machine load misses a few runs
+    # and was called dead at 0.1 h. Fast timers get a 30 minute floor.
+    if interval_min <= FAST_TIMER_MINUTES:
+        return max(interval_min * LOG_SILENCE_FACTOR, FAST_TIMER_FLOOR_MINUTES)
     return interval_min * LOG_SILENCE_FACTOR
 
 
@@ -127,6 +133,13 @@ def _cron_routines() -> list[tuple]:
     return out
 
 
+def _fmt_interval(interval_min: float) -> str:
+    """'every 0min' was a 30 s timer rounded down. Show seconds below 1 min."""
+    if interval_min < 1:
+        return f"{interval_min * 60:.0f}s"
+    return f"{interval_min:.0f}min"
+
+
 def _launchd_routines(agents_dir: str | None = None) -> list[tuple]:
     """Same, for scheduled LaunchAgents.
 
@@ -146,6 +159,10 @@ def _launchd_routines(agents_dir: str | None = None) -> list[tuple]:
         log = p.get("StandardOutPath") or p.get("StandardErrorPath")
         if not log or not isinstance(log, str):
             continue
+        if p.get("KeepAlive"):
+            # 12 Nov 2026: a KeepAlive job is continuous, not a timer. Its
+            # liveness is its PID in launchctl, not its log mtime.
+            continue
         if p.get("StartInterval"):
             interval = float(p["StartInterval"]) / 60
         else:
@@ -154,7 +171,7 @@ def _launchd_routines(agents_dir: str | None = None) -> list[tuple]:
             continue
         name = p.get("Label") or os.path.basename(fn)
         out.append((name, interval, os.path.expanduser(log),
-                    f"{os.path.basename(fn)} (launchd, every {interval:.0f}min)"))
+                    f"{os.path.basename(fn)} (launchd, every {_fmt_interval(interval)})"))
     return out
 
 
@@ -175,7 +192,7 @@ def routine_findings(agents_dir: str | None = None) -> list[dict]:
             out.append({"key": f"routine|{log_path}|silent",
                         "finding": f"Routine '{name}' silent for "
                                    f"{silent_min/60:.1f}h (runs every "
-                                   f"{interval:.0f}min, presumed dead after "
+                                   f"{_fmt_interval(interval)}, presumed dead after "
                                    f"{threshold/60:.1f}h) — the stack still "
                                    f"believes in a dead limb",
                         "severity": "warning", "evidence": evidence})

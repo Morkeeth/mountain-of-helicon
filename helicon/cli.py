@@ -14,6 +14,7 @@ Usage:
   helicon measurement-bench  Science + weekly series + store truth (one pass)
   helicon score         Show current Helicon Score
   helicon stack         Audit your AI stack setup
+  helicon rank-setup    Rank setup hygiene and print prioritized repairs
   helicon optimize      LLM-powered optimization suggestions
 """
 
@@ -4277,6 +4278,29 @@ def cmd_outcomes(args):
     print(json.dumps(report, indent=2) if args.json else render_outcomes(report))
 
 
+def cmd_routines_review(args):
+    """Compare an inert routine prompt with separately observed local objects."""
+    from helicon.scheduled_agents import (
+        ScheduledAgentReviewError,
+        format_scheduled_agent_review,
+        review_scheduled_agent,
+    )
+    try:
+        report = review_scheduled_agent(args.prompt, args.observations)
+    except ScheduledAgentReviewError as exc:
+        if args.json:
+            print(json.dumps({"schema": "helicon.scheduled-agent-review/1",
+                              "status": "error", "error": str(exc)}))
+        else:
+            print(str(exc), file=sys.stderr)
+        raise SystemExit(3) from exc
+    print(json.dumps(report, indent=2) if args.json else format_scheduled_agent_review(report))
+    if report["status"] == "red":
+        raise SystemExit(1)
+    if report["status"] == "unknown":
+        raise SystemExit(2)
+
+
 def cmd_setup(args):
     """Zero-config census + two-axis score. No key, no init, no config needed:
     missing pieces render as UNMEASURED with the reason, never as a crash and
@@ -4362,6 +4386,16 @@ def cmd_setup(args):
 
     print("\nReference corpus: docs/memory-context-frontier-2026-08.md "
           "(github.com/Morkeeth/mountain-of-helicon)")
+
+
+def cmd_rank_setup(args):
+    """One-command, read-only rank of memory, index and collaboration rules."""
+    from helicon.setup_rank import rank_setup, render_rank
+    try:
+        report = rank_setup(args.path)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    print(json.dumps(report, indent=2) if args.json else render_rank(report))
 
 
 def cmd_skills_review(args):
@@ -5193,12 +5227,23 @@ def main():
     outcomes_p.add_argument("--json", action="store_true")
     outcomes_p.add_argument("--baseline", help="Compare the exact run cohort in a saved report")
     outcomes_p.add_argument("--save-baseline", help="Freeze this reading in a new file; never overwrite")
+    routines_review_p = sub.add_parser(
+        "routines-review",
+        help="Check a scheduled-agent prompt against supplied mail, schedule, name, and output observations")
+    routines_review_p.add_argument("prompt", help="Routine prompt to inspect; it is read as inert text")
+    routines_review_p.add_argument(
+        "--observations", required=True,
+        help="JSON observations captured from the exact objects named by the prompt")
+    routines_review_p.add_argument("--json", action="store_true", help="Emit the versioned finding report")
     setup_p = sub.add_parser("setup", help="Zero-config census + two-axis score of this machine's agent stack (no key, no init)")
     setup_p.add_argument("--audit", action="store_true", help="Read-only setup audit across Claude, Cursor and Codex")
     setup_p.add_argument("--json", action="store_true", help="Versioned setup-audit report (requires --audit)")
     setup_p.add_argument("--project", help="Project whose instructions to inspect (requires --audit)")
     setup_p.add_argument("--record", action="store_true",
                          help="Also write today's axis-1 snapshot row (replaces same-day; needs a store)")
+    rank_setup_p = sub.add_parser("rank-setup", help="Rank memory, index and agent-to-agent setup hygiene (read-only)")
+    rank_setup_p.add_argument("path", nargs="?", default="~/.claude", help="Agent setup directory (default: ~/.claude)")
+    rank_setup_p.add_argument("--json", action="store_true", help="Emit the versioned local report")
     sub.add_parser("optimize", help="LLM-powered optimization suggestions")
     sub.add_parser("eval", help="Run evaluation benchmarks (retrieval, forgetting, audit)")
 
@@ -5287,6 +5332,8 @@ def main():
         "score": cmd_score,
         "stack": cmd_stack,
         "setup": cmd_setup,
+        "routines-review": cmd_routines_review,
+        "rank-setup": cmd_rank_setup,
         "outcomes": cmd_outcomes,
         "judge-preview": cmd_judge_preview,
         "judge-compare": cmd_judge_compare,
@@ -5330,10 +5377,11 @@ def main():
     # killed `helicon ci --fail-on none` on every push. A gate meant to stop a
     # stranger hitting a traceback broke the one caller that was already right.
     SELF_CONFIGURING = (
+        "routines-review",
         "init", "doctor", "truth", "mcp", "ci", "board", "bench", "demo",
         "doorway", "sweep", "magnet", "setup", "witness", "followed", "skills-review",
         "trail", "rows", "homes", "week", "review", "fix", "outcomes", "judge-preview", "judge-compare",
-        "teach", "start",
+        "teach", "start", "rank-setup",
     )
     has_explicit_bench_db = (
         args.command == "measurement-bench" and bool(getattr(args, "db", None))
