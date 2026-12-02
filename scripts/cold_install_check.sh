@@ -15,8 +15,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 venv="$work/venv"
 fixture="$work/erik-repo"
+setup_fixture="$work/agent-setup"
 home="$work/empty-home"
-mkdir -p "$fixture/docs" "$fixture/scripts" "$home"
+mkdir -p "$fixture/docs" "$fixture/scripts" "$setup_fixture/memory" "$home"
 
 cat > "$fixture/AGENTS.md" <<'EOF'
 # Agent instructions
@@ -27,6 +28,15 @@ Run `python scripts/check.py` before each change.
 EOF
 printf '%s\n' '# Setup' > "$fixture/docs/setup.md"
 printf '%s\n' 'print("fixture check passed")' > "$fixture/scripts/check.py"
+cat > "$setup_fixture/AGENTS.md" <<'EOF'
+Owner: one lane owns each assignment.
+Each writing agent uses an isolated worktree.
+The handoff contains evidence paths and observed state.
+Resolve any conflict toward the latest human decision.
+Publish or send only with human authorization.
+EOF
+printf '%s\n' '- live.md' > "$setup_fixture/memory/MEMORY.md"
+printf '%s\n' 'current decision' > "$setup_fixture/memory/live.md"
 
 "$python_bin" -m venv "$venv"
 echo "INSTALL: $venv/bin/python -m pip install $wheel"
@@ -60,6 +70,9 @@ OPENAI_API_KEY= \
 review_status=$?
 set -e
 
+HOME="$home" "$venv/bin/helicon" rank-setup "$setup_fixture" --json \
+    > "$work/setup-rank.json"
+
 if [[ "$review_status" -ne 1 ]]; then
     echo "Expected exit 1 for one true finding, got $review_status." >&2
     cat "$work/review.err" >&2
@@ -80,7 +93,7 @@ if [[ "$serve_status" -ne 3 ]] \
     exit 1
 fi
 
-"$venv/bin/python" - "$work/result.json" <<'PY'
+"$venv/bin/python" - "$work/result.json" "$work/setup-rank.json" <<'PY'
 import importlib.metadata
 import json
 import sys
@@ -98,6 +111,8 @@ if scripts.get("helicon") != "helicon.cli:main":
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     result = json.load(handle)
+with open(sys.argv[2], encoding="utf-8") as handle:
+    setup_rank = json.load(handle)
 
 expected = {
     "tier": "pointer",
@@ -118,6 +133,8 @@ if result["instruction_files"] != ["AGENTS.md"]:
     raise SystemExit(
         f"Expected only AGENTS.md, got {result['instruction_files']!r}"
     )
+if setup_rank["schema"] != "helicon.setup-rank/1" or setup_rank["rank"]["grade"] != "A":
+    raise SystemExit(f"Packaged rank-setup command failed: {setup_rank!r}")
 
 print(
     "COLD INSTALL PASS: mountain-of-helicon 0.3.0 reported the planted missing file "
@@ -127,4 +144,5 @@ print(
     f"EVIDENCE: {findings[0]['where']} {findings[0]['raw']} "
     f"with broken={result['broken']}."
 )
+print("RANK-SETUP PASS: packaged command ranked the bounded fixture A without config.")
 PY

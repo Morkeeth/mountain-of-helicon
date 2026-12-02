@@ -62,6 +62,7 @@ Copy `.github/workflows/helicon-ci.yml` from this repo, or:
 | `helicon truth <dir>` | Are my notes / agent memory files stale? |
 | `helicon witness` | Did the last agent session's claims match the transcript? |
 | `helicon ci --path .` | Full rot exam + executable probes (CI-shaped) |
+| `helicon rank-setup ~/.claude` | Which setup repairs come first: memory, index, or agent-to-agent rules? |
 
 The memory lab (`helicon init`, `helicon scan`, `helicon serve`) is optional — see
 [docs/ONBOARDING.md](docs/ONBOARDING.md).

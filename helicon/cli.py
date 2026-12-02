@@ -14,6 +14,7 @@ Usage:
   helicon measurement-bench  Science + weekly series + store truth (one pass)
   helicon score         Show current Helicon Score
   helicon stack         Audit your AI stack setup
+  helicon rank-setup    Rank setup hygiene and print prioritized repairs
   helicon optimize      LLM-powered optimization suggestions
 """
 
@@ -4277,6 +4278,29 @@ def cmd_outcomes(args):
     print(json.dumps(report, indent=2) if args.json else render_outcomes(report))
 
 
+def cmd_routines_review(args):
+    """Compare an inert routine prompt with separately observed local objects."""
+    from helicon.scheduled_agents import (
+        ScheduledAgentReviewError,
+        format_scheduled_agent_review,
+        review_scheduled_agent,
+    )
+    try:
+        report = review_scheduled_agent(args.prompt, args.observations)
+    except ScheduledAgentReviewError as exc:
+        if args.json:
+            print(json.dumps({"schema": "helicon.scheduled-agent-review/1",
+                              "status": "error", "error": str(exc)}))
+        else:
+            print(str(exc), file=sys.stderr)
+        raise SystemExit(3) from exc
+    print(json.dumps(report, indent=2) if args.json else format_scheduled_agent_review(report))
+    if report["status"] == "red":
+        raise SystemExit(1)
+    if report["status"] == "unknown":
+        raise SystemExit(2)
+
+
 def cmd_setup(args):
     """Zero-config census + two-axis score. No key, no init, no config needed:
     missing pieces render as UNMEASURED with the reason, never as a crash and
@@ -4364,10 +4388,97 @@ def cmd_setup(args):
           "(github.com/Morkeeth/mountain-of-helicon)")
 
 
+def cmd_rank_setup(args):
+    """One-command, read-only rank of memory, index and collaboration rules."""
+    from helicon.setup_rank import rank_setup, render_rank
+    try:
+        report = rank_setup(args.path)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    print(json.dumps(report, indent=2) if args.json else render_rank(report))
+
+
 def cmd_skills_review(args):
     """Skills reviewed from USE: which installed skills fired in the window."""
     from helicon.skillsuse import render_review, review
     print(render_review(review(days=args.days)))
+
+
+def cmd_rows(args):
+    """Open task rows beside the newest ruling that names each one."""
+    import json as _json
+    from helicon import open_rows
+    from helicon.config import load_config
+    try:
+        config = load_config() or {}
+    except Exception:
+        config = {}
+    if getattr(args, "file", None):
+        config = {**config, "rows": {"files": list(args.file)}}
+    if getattr(args, "rulings", None):
+        config = {**config, "lookup": {**(config.get("lookup") or {}),
+                                       "rulings": [args.rulings]}}
+    rep = open_rows.report(config)
+    if args.json:
+        print(_json.dumps(rep, indent=2))
+        return
+    print(open_rows.render(rep, limit=args.limit))
+
+
+def cmd_homes(args):
+    """The same rule in two homes, and items without the label their home needs."""
+    import json as _json
+    from helicon import homes
+    from helicon.config import load_config
+    try:
+        config = load_config() or {}
+    except Exception:
+        config = {}
+    rep = homes.scan(config)
+    if args.json:
+        print(_json.dumps(rep, indent=2))
+        return
+    print(homes.render(rep, limit=args.limit))
+
+
+def cmd_week(args):
+    """The weekly index card: the checks for the four jobs, and three decisions at most."""
+    import json as _json
+    from helicon import week
+    from helicon.config import load_config
+    try:
+        config = load_config() or {}
+    except Exception:
+        config = {}
+    card = week.collect(config, trail_store=args.store, hubs_config=args.hubs or "",
+                        history=args.history, record=args.record)
+    if args.json:
+        print(_json.dumps(card, indent=2))
+        return
+    print(week.render(card))
+
+
+def cmd_trail(args):
+    import json as _json
+    import sys as _sys
+    from helicon import readtrail
+    if args.action == "scan":
+        r = readtrail.scan(days=args.days, store=args.store,
+                           log=lambda m: print(m, file=_sys.stderr, flush=True))
+        print(f"read trail: {r['parsed']} sessions parsed, {r['unchanged']} unchanged, {r['failed']} failed")
+        return
+    rep = readtrail.week_report(store=args.store)
+    if args.json:
+        print(_json.dumps(rep, indent=2))
+        return
+    m2 = rep["m2_helicon_30d"]
+    print(f"Sessions, last 7 days: {rep['sessions_7d']['all']}")
+    print("Most-read pages, last 7 days (distinct sessions that opened them):")
+    for t in rep["top_read_7d"]:
+        print(f"  {t['sessions']:>5}  {t['page']}")
+    print(f"Pages unread for 30 days: {rep['unread_30d']} of {rep['population_older_than_30d']}")
+    share = "n/a" if m2["share"] is None else f"{m2['share']:.0%}"
+    print(f"M2, Helicon-handed pages used (30 days): {m2['used']} of {m2['handed']} ({share})")
 
 
 def cmd_witness(args):
@@ -4581,6 +4692,10 @@ class _HeliconArgumentParser(argparse.ArgumentParser):
 
 
 def main():
+    # `helicon map` owns its own arguments and needs no Helicon config or DB.
+    if len(sys.argv) > 1 and sys.argv[1] == "map":
+        from helicon import index_map
+        sys.exit(index_map.main(sys.argv[2:]))
     parser = _HeliconArgumentParser(
         prog="helicon",
         usage="helicon [-h] <command> ...",
@@ -5046,6 +5161,29 @@ def main():
     sr_p = sub.add_parser("skills-review", help="Which installed skills actually fire (local transcripts, honest window)")
     sr_p.add_argument("--days", type=int, default=30, help="Window in days (default 30)")
 
+    trail_p = sub.add_parser("trail", help="Read trail: what sessions loaded, were handed and opened (local transcripts)")
+    trail_p.add_argument("action", choices=["scan", "week"], help="scan: parse new transcripts; week: weekly numbers")
+    trail_p.add_argument("--days", type=int, default=30, help="Scan window in days (default 30)")
+    trail_p.add_argument("--store", default="~/.helicon/readtrail.db", help="Read-trail store (separate from the memory store)")
+    trail_p.add_argument("--json", action="store_true", help="Print the weekly numbers as JSON")
+
+    homes_p = sub.add_parser("homes", help="The same rule saved in two homes, and items without the label their home needs")
+    homes_p.add_argument("--limit", type=int, default=10, help="Rows to print for each finding type")
+    homes_p.add_argument("--json", action="store_true", help="Print the full scan as JSON")
+
+    week_p = sub.add_parser("week", help="The weekly index card: checks for the four jobs, and three decisions at most")
+    week_p.add_argument("--store", default="~/.helicon/readtrail.db", help="Read-trail store")
+    week_p.add_argument("--hubs", help="Hub map config. Default: ~/.helicon/index-hubs.json")
+    week_p.add_argument("--history", default="~/.helicon/week-history.jsonl", help="File that keeps one unread-page reading per recorded run")
+    week_p.add_argument("--record", action="store_true", help="Append this run's reading to the history file (the weekly job sets this)")
+    week_p.add_argument("--json", action="store_true", help="Print the card as JSON")
+
+    rows_p = sub.add_parser("rows", help="Open task rows, each beside the newest ruling that names it")
+    rows_p.add_argument("--file", action="append", help="Task file to read (repeatable). Default: rows.files in the config")
+    rows_p.add_argument("--rulings", help="Ruling log to read. Default: lookup.rulings in the config")
+    rows_p.add_argument("--limit", type=int, default=0, help="Show only the N rows with the newest rulings")
+    rows_p.add_argument("--json", action="store_true", help="Print the full join as JSON")
+
     witness_p = sub.add_parser("witness", help="Claim-witness ledger: agent claims in prose vs the tool evidence in the trace (keyless, local)")
     witness_p.add_argument("transcript", nargs="?", default=None,
                            help="Path to a session .jsonl (default: newest under ~/.claude/projects)")
@@ -5089,12 +5227,23 @@ def main():
     outcomes_p.add_argument("--json", action="store_true")
     outcomes_p.add_argument("--baseline", help="Compare the exact run cohort in a saved report")
     outcomes_p.add_argument("--save-baseline", help="Freeze this reading in a new file; never overwrite")
+    routines_review_p = sub.add_parser(
+        "routines-review",
+        help="Check a scheduled-agent prompt against supplied mail, schedule, name, and output observations")
+    routines_review_p.add_argument("prompt", help="Routine prompt to inspect; it is read as inert text")
+    routines_review_p.add_argument(
+        "--observations", required=True,
+        help="JSON observations captured from the exact objects named by the prompt")
+    routines_review_p.add_argument("--json", action="store_true", help="Emit the versioned finding report")
     setup_p = sub.add_parser("setup", help="Zero-config census + two-axis score of this machine's agent stack (no key, no init)")
     setup_p.add_argument("--audit", action="store_true", help="Read-only setup audit across Claude, Cursor and Codex")
     setup_p.add_argument("--json", action="store_true", help="Versioned setup-audit report (requires --audit)")
     setup_p.add_argument("--project", help="Project whose instructions to inspect (requires --audit)")
     setup_p.add_argument("--record", action="store_true",
                          help="Also write today's axis-1 snapshot row (replaces same-day; needs a store)")
+    rank_setup_p = sub.add_parser("rank-setup", help="Rank memory, index and agent-to-agent setup hygiene (read-only)")
+    rank_setup_p.add_argument("path", nargs="?", default="~/.claude", help="Agent setup directory (default: ~/.claude)")
+    rank_setup_p.add_argument("--json", action="store_true", help="Emit the versioned local report")
     sub.add_parser("optimize", help="LLM-powered optimization suggestions")
     sub.add_parser("eval", help="Run evaluation benchmarks (retrieval, forgetting, audit)")
 
@@ -5183,12 +5332,18 @@ def main():
         "score": cmd_score,
         "stack": cmd_stack,
         "setup": cmd_setup,
+        "routines-review": cmd_routines_review,
+        "rank-setup": cmd_rank_setup,
         "outcomes": cmd_outcomes,
         "judge-preview": cmd_judge_preview,
         "judge-compare": cmd_judge_compare,
         "witness": cmd_witness,
         "followed": cmd_followed,
         "skills-review": cmd_skills_review,
+        "trail": cmd_trail,
+        "rows": cmd_rows,
+        "homes": cmd_homes,
+        "week": cmd_week,
         "review": cmd_review,
         "review-queue": cmd_review_queue,
         "optimize": cmd_optimize,
@@ -5222,10 +5377,11 @@ def main():
     # killed `helicon ci --fail-on none` on every push. A gate meant to stop a
     # stranger hitting a traceback broke the one caller that was already right.
     SELF_CONFIGURING = (
+        "routines-review",
         "init", "doctor", "truth", "mcp", "ci", "board", "bench", "demo",
         "doorway", "sweep", "magnet", "setup", "witness", "followed", "skills-review",
-        "review", "fix", "outcomes", "judge-preview", "judge-compare",
-        "teach", "start",
+        "trail", "rows", "homes", "week", "review", "fix", "outcomes", "judge-preview", "judge-compare",
+        "teach", "start", "rank-setup",
     )
     has_explicit_bench_db = (
         args.command == "measurement-bench" and bool(getattr(args, "db", None))

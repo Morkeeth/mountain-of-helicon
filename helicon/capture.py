@@ -511,6 +511,51 @@ def _lookup_seen(conn, session: str) -> set:
     return seen
 
 
+def _lane_only(cwd: str) -> bool:
+    """True when the folder holds a real, readable `.lane-only` file of 1 to
+    2,000 bytes. A session that starts there works on one project only, and a
+    ruling log covers every project, so no ruling is handed to it. A link is
+    not followed. The same test as the operator's session-start hooks."""
+    marker = os.path.join(cwd, ".lane-only")
+    try:
+        if os.path.islink(marker) or not os.path.isfile(marker):
+            return False
+        return 1 <= os.path.getsize(marker) <= 2000 and os.access(marker, os.R_OK)
+    except OSError:
+        return False
+
+
+def hook_current_ruling(conn, cwd, session="", prompt="", config=None) -> str | None:
+    """The operator's newest ruling on the subject this prompt names, or None.
+
+    Uses the same ruling search as `helicon ask`, behind gates that keep it
+    silent on a prompt with no named subject. Off unless the config says
+    `lookup.current_ruling.enabled: true`. One ruling, once per session."""
+    from helicon import current_ruling
+    cfg = current_ruling.settings(config)
+    if not cfg["enabled"] or not cfg["path"]:
+        return None
+    prompt = (prompt or "").strip()
+    if not prompt or len(prompt.split()) > cfg["max_prompt_words"]:
+        return None
+    if _is_private(cwd or "") or _lane_only(cwd or ""):
+        return None
+    hit = current_ruling.pick(
+        prompt, current_ruling.load(cfg["path"], cfg["exclude_text"]), cfg)
+    if hit is None or hit["key"] in _lookup_seen(conn, session):
+        return None
+    text = current_ruling.render(hit)
+    conn.execute(
+        "INSERT INTO run_events (task_run_id, ts, kind, actor, detail) "
+        "VALUES (?,?,?,?,?)",
+        (_hook_run_id(conn, session), _now(), "lookup_delivered", "helicon",
+         json.dumps({"session": session, "key": hit["key"],
+                     "kind": "current_ruling", "score": hit["score"],
+                     "matched": hit["matched"], "bytes": len(text)})))
+    conn.commit()
+    return text
+
+
 def hook_lookup(conn, cwd, session="", prompt="", config=None) -> str | None:
     """The right-page lookup for one prompt: the one page section or ruling
     from the configured corpus that this prompt is about, or None.
@@ -570,10 +615,17 @@ def hook_deliver(conn, cwd, session="", transcript_path="", prompt="",
     # twenty rulings, which ignored what the prompt asked.
     found = None
     if prompt:
+        # The current ruling first: it is one dated decision. The page lookup
+        # runs only when no ruling was handed, so a prompt gets one unit.
         try:
-            found = hook_lookup(conn, cwd, session, prompt, config)
+            found = hook_current_ruling(conn, cwd, session, prompt, config)
         except Exception:
             found = None
+        if found is None:
+            try:
+                found = hook_lookup(conn, cwd, session, prompt, config)
+            except Exception:
+                found = None
     repo = _safe_repo_root(cwd)
     if repo is None:
         return found

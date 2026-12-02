@@ -15,6 +15,8 @@ Same rulings, other direction: the guard stops bad writes; this stops bad belief
 It is read-only — it retrieves and screens, it never mutates a memory or a ruling.
 """
 
+import re
+
 from helicon.dated_rulings import hidden_notice, match_rulings
 from helicon.guard import _load_factual_resolutions, guard_output
 
@@ -23,6 +25,38 @@ def _topics_in_task(resolutions: list[dict], task: str) -> list[dict]:
     """Rulings whose topic noun appears in the question — the ones it's asking about."""
     low = (task or "").lower()
     return [r for r in resolutions if r["topic"] and r["topic"].lower() in low]
+
+
+def _renames_in_task(conn, task: str) -> list[dict]:
+    """Read exact old names from the recorded rename table.
+
+    The latest declaration for an old name wins. Follow subsequent declarations
+    to the final name; a cycle supplies no trusted answer.
+    """
+    from helicon.aliases import _word, list_aliases
+
+    latest = {a['old_name'].casefold(): a for a in list_aliases(conn)}
+    answers = []
+    for alias in latest.values():
+        if not _word(alias['old_name']).search(task or ''):
+            continue
+        chain, seen = [], set()
+        step = alias
+        while step and step['old_name'].casefold() not in seen:
+            seen.add(step['old_name'].casefold())
+            chain.append(step)
+            step = latest.get(step['new_name'].casefold())
+        if step:  # a cycle is not evidence of a current name
+            continue
+        answers.append({
+            'kind': 'rename', 'topic': f"{alias['old_name']} name",
+            'answer': chain[-1]['new_name'],
+            'ruled_wrong': [a['old_name'] for a in chain],
+            'ruling_id': chain[-1]['id'],
+            'resolved_at': chain[-1]['renamed_at'],
+            'provenance': [dict(a) for a in chain],
+        })
+    return answers
 
 
 def _standing(conn, memory: dict, today=None) -> dict:
@@ -74,6 +108,8 @@ def guarded_context(conn, task: str, limit: int = 10, max_tokens: int = 4000,
         }
         for r in _topics_in_task(resolutions, task)
     ]
+    renames = _renames_in_task(conn, task)
+    trusted.extend(renames)
 
     safe, flagged = [], []
     for m in base.get("relevant_memories", []):
@@ -97,6 +133,26 @@ def guarded_context(conn, task: str, limit: int = 10, max_tokens: int = 4000,
     safe.sort(key=lambda m: m["standing"] == "history")
 
     dated = match_rulings(task, include_private=include_private)
+    naming = r'\b(?:name|names|renamed|rename|called)\b'
+    # Only a name question changes the interpretation of dated context. A
+    # shipping/date question that happens to use an old name keeps its context.
+    short_definition = any(
+        re.fullmatch(r'\s*what\s+is\s+(?:the\s+)?' + re.escape(a['ruled_wrong'][0]) + r'[?.!\s]*',
+                     task or '', re.I)
+        for a in renames
+    )
+    if renames and (re.search(naming, task or '', re.I) or short_definition):
+        # Lexical matches such as "relayed" do not decide a project's name.
+        # Keep those records readable without calling them the current answer.
+        entity_names = {name for a in renames for name in a['ruled_wrong'] + [a['answer']]}
+        from helicon.aliases import _word
+        dated = [
+            r if any(_word(name).search(r['text']) for name in entity_names)
+            and (re.search(naming, r['text'], re.I)
+                 or sum(bool(_word(name).search(r['text'])) for name in entity_names) >= 2)
+            else {**r, 'standing': 'related', 'newest': False}
+            for r in dated
+        ]
     return {
         "task": task,
         "trusted_answer": trusted,          # what the rulings say is true, for topics asked about
@@ -119,9 +175,10 @@ def format_guarded_context(res: dict) -> str:
         lines.append("\n  Trusted answer (per your rulings):")
         for t in res["trusted_answer"]:
             wrong = ", ".join(t["ruled_wrong"]) if t["ruled_wrong"] else "—"
+            kind = 'alias' if t.get('kind') == 'rename' else 'ruling'
             lines.append(
                 f"    • {t['topic']} = {t['answer']}   "
-                f"(ruled wrong: {wrong} · ruling #{t['ruling_id']})"
+                f"(ruled wrong: {wrong} · {kind} #{t['ruling_id']})"
             )
     elif not res.get("dated_rulings"):
         lines.append("\n  Trusted answer: no ruling covers this topic — treat retrieved context as unverified.")

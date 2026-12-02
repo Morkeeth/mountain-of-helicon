@@ -50,3 +50,6 @@ def test_release_gate_builds_twice_and_cold_installs_the_wheel():
     assert 'cmp -s "$first" "$second"' in build_script
     assert "bash scripts/build_release.sh" in workflow
     assert "bash scripts/cold_install_check.sh" in workflow
+    cold_install = (ROOT / "scripts/cold_install_check.sh").read_text(encoding="utf-8")
+    assert '"$venv/bin/helicon" rank-setup "$setup_fixture" --json' in cold_install
+    assert '"helicon.setup-rank/1"' in cold_install

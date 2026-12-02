@@ -220,7 +220,7 @@ def test_routines_counts_job_files_and_reads_a_saved_cloud_reading(tmp_path, mon
     assert part["known"] is False  # a test home never asks the system which jobs run
     assert part["cloud"] == {"on": 1, "off": 1, "read_at": "2026-10-08"}
     rows = {row["label"]: row for row in start.system_plain({"routines": part})}
-    assert "Which ones run is unknown here" in rows["Routines"]["text"]
+    assert "Which ones are loaded is unknown here" in rows["Routines"]["text"]
     assert rows["Cloud"]["number"] == 1 and "cannot read the cloud by itself" in rows["Cloud"]["text"]
 
 
@@ -236,7 +236,7 @@ def test_system_rows_in_plain_words_and_a_step_for_broken_jobs():
     }
     view = start.plain(card)
     rows = {row["label"]: row for row in view["system"]}
-    assert rows["Routines"]["text"].startswith("scheduled jobs are running. 14 failed their last run.")
+    assert rows["Routines"]["text"].startswith("scheduled jobs are loaded. 14 failed their last run.")
     assert rows["Left behind"]["number"] == 49 and rows["Notes"]["text"].endswith("4 of them are longer than a chapter.")
     assert rows["Stalled"]["number"] == 21 and rows["Stalled"]["unit"] == "of 89"
     assert any("scheduled jobs that failed or point at nothing" in text for text, _ in view["steps"])
@@ -248,7 +248,7 @@ def test_system_rows_in_plain_words_and_a_step_for_broken_jobs():
 def test_menu_line_names_problems_in_plain_words_or_says_all_in_order():
     card = {"install": {}, "instructions": {"found": True, "broken": 0}, "memory": {"found": True, "rotten": 1},
             "routines": {"found": True, "known": True, "failed": 14}}
-    assert start.menu_line(card) == ("1 note out of date · 14 jobs failing", 2)
+    assert start.menu_line(card) == ("1 note out of date · 14 jobs failed their last run", 2)
     card["memory"]["rotten"] = 0
     card["routines"]["failed"] = 0
     assert start.menu_line(card) == ("All in order", 0)
@@ -266,8 +266,8 @@ def test_the_saved_line_is_one_sentence_with_its_age(tmp_path):
     then = datetime(2026, 10, 8, 9, 0, tzinfo=timezone.utc)
     card = {"memory": {"found": True, "rotten": 1}, "routines": {"known": True, "failed": 14}}
     row = save_line(card, then.isoformat(), path)
-    assert row["line"] == "1 note out of date · 14 jobs failing" and row["to_fix"] == 2
-    assert saved_line(path, then + timedelta(seconds=30)) == "Helicon: 1 note out of date · 14 jobs failing (read just now)"
+    assert row["line"] == "1 note out of date · 14 jobs failed their last run" and row["to_fix"] == 2
+    assert saved_line(path, then + timedelta(seconds=30)) == "Helicon: 1 note out of date · 14 jobs failed their last run (read just now)"
     assert saved_line(path, then + timedelta(hours=3)).endswith("(read 3 hours ago)")
     assert saved_line(path, then + timedelta(days=4)).endswith("(read 4 days ago)")
     (tmp_path / "line.json").write_text("not json")
